@@ -1,0 +1,887 @@
+diff --git a/.gitignore b/.gitignore
+new file mode 100644
+index 0000000..a2e7d5f
+--- /dev/null
++++ b/.gitignore
+@@ -0,0 +1,34 @@
++# Maven
++target/
++
++# IntelliJ IDEA
++.idea/
++*.iml
++out/
++
++# OS
++.DS_Store
++Thumbs.db
++
++# Logs
++*.log
++
+diff --git a/README.md b/README.md
+new file mode 100644
+index 0000000..d66998a
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1,86 @@
++# Powder Sandbox (Java) — Starter
++
++Projet de départ pour coder un falling-sand "à la Powder Toy" en Java,
++avec une architecture propre et des données orientées performance.
++
++## Démarrer dans IntelliJ IDEA
++
++1. Ouvre le dossier du projet (File > Open).
++2. IntelliJ détecte Maven (pom.xml) : accepte l'import.
++3. Lance la classe :
++   `fr.valentin.powder.desktop.DesktopLauncher`
++
++Alternative en ligne de commande :
++```bash
++mvn -q exec:java
++```
++
++## Contrôles
++
++- Clic gauche : peindre le matériau sélectionné
++- Clic droit : gomme (VIDE)
++- Molette : taille du pinceau
++- 1..4 : SABLE / EAU / MUR / FUMÉE
++- Espace : pause
++- C : clear
++
++## Architecture
++
++- `fr.valentin.powder.engine`
++  - `world` : données de grille (tableaux primitifs)
++  - `sim` : boucle de simulation + règles par matériau
++  - `render` : rendu grille -> pixels ARGB
++  - `util` : RNG simple
++
++- `fr.valentin.powder.desktop`
++  - `ui` : fenêtre Swing + double buffering + input
++
++## Comment ajouter un matériau
++
++1. Ajoute une entrée dans `CellType` (id, densité, couleur).
++2. Crée une règle dans `engine.sim.rules` (implémente `MaterialRule`).
++3. Enregistre la règle dans `Simulation` (table `rulesById`).
++
+diff --git a/pom.xml b/pom.xml
+new file mode 100644
+index 0000000..5554123
+--- /dev/null
++++ b/pom.xml
+@@ -0,0 +1,63 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<project xmlns="http://maven.apache.org/POM/4.0.0"
++         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
++         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
++    <modelVersion>4.0.0</modelVersion>
++
++    <groupId>fr.valentin</groupId>
++    <artifactId>powder-sandbox</artifactId>
++    <version>0.1.0-SNAPSHOT</version>
++    <name>powder-sandbox</name>
++
++    <properties>
++        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
++        <maven.compiler.release>17</maven.compiler.release>
++        <junit.version>5.10.2</junit.version>
++    </properties>
++
++    <dependencies>
++        <dependency>
++            <groupId>org.junit.jupiter</groupId>
++            <artifactId>junit-jupiter</artifactId>
++            <version>${junit.version}</version>
++            <scope>test</scope>
++        </dependency>
++    </dependencies>
++
++    <build>
++        <plugins>
++            <plugin>
++                <groupId>org.apache.maven.plugins</groupId>
++                <artifactId>maven-surefire-plugin</artifactId>
++                <version>3.2.5</version>
++                <configuration>
++                    <useModulePath>false</useModulePath>
++                </configuration>
++            </plugin>
++
++            <plugin>
++                <groupId>org.codehaus.mojo</groupId>
++                <artifactId>exec-maven-plugin</artifactId>
++                <version>3.1.0</version>
++                <configuration>
++                    <mainClass>fr.valentin.powder.desktop.DesktopLauncher</mainClass>
++                </configuration>
++            </plugin>
++        </plugins>
++    </build>
++</project>
++
+diff --git a/src/main/java/fr/valentin/powder/desktop/DesktopLauncher.java b/src/main/java/fr/valentin/powder/desktop/DesktopLauncher.java
+new file mode 100644
+index 0000000..6d4c7cc
+--- /dev/null
++++ b/src/main/java/fr/valentin/powder/desktop/DesktopLauncher.java
+@@ -0,0 +1,23 @@
++package fr.valentin.powder.desktop;
++
++import fr.valentin.powder.desktop.ui.SwingWindow;
++import fr.valentin.powder.engine.PowderGame;
++import fr.valentin.powder.engine.world.WorldConfig;
++
++import javax.swing.SwingUtilities;
++
++public final class DesktopLauncher {
++    private DesktopLauncher() {}
++
++    public static void main(String[] args) {
++        SwingUtilities.invokeLater(() -> {
++            WorldConfig config = WorldConfig.defaultConfig();
++            PowderGame game = new PowderGame(config);
++
++            // Échelle d'affichage (pixel art agrandi)
++            int scale = 4;
++            new SwingWindow(game, scale).show();
++        });
++    }
++}
++
+diff --git a/src/main/java/fr/valentin/powder/desktop/ui/GamePanel.java b/src/main/java/fr/valentin/powder/desktop/ui/GamePanel.java
+new file mode 100644
+index 0000000..1b0f42f
+--- /dev/null
++++ b/src/main/java/fr/valentin/powder/desktop/ui/GamePanel.java
+@@ -0,0 +1,64 @@
++package fr.valentin.powder.desktop.ui;
++
++import javax.swing.JPanel;
++import java.awt.Dimension;
++import java.awt.Graphics;
++import java.awt.Graphics2D;
++import java.awt.RenderingHints;
++import java.awt.image.BufferedImage;
++import java.awt.image.DataBufferInt;
++
++public final class GamePanel extends JPanel {
++    private BufferedImage front;
++    private BufferedImage back;
++    private final int scale;
++
++    public GamePanel(int width, int height, int scale) {
++        this.scale = Math.max(1, scale);
++        this.front = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
++        this.back = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
++
++        setPreferredSize(new Dimension(width * this.scale, height * this.scale));
++        setFocusable(true);
++        setDoubleBuffered(true);
++    }
++
++    public int[] backPixels() {
++        return ((DataBufferInt) back.getRaster().getDataBuffer()).getData();
++    }
++
++    public void swapBuffers() {
++        BufferedImage tmp = front;
++        front = back;
++        back = tmp;
++    }
++
++    @Override
++    protected void paintComponent(Graphics g) {
++        super.paintComponent(g);
++        Graphics2D g2 = (Graphics2D) g;
++        g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
++        g2.drawImage(front, 0, 0, front.getWidth() * scale, front.getHeight() * scale, null);
++    }
++}
++
+diff --git a/src/main/java/fr/valentin/powder/desktop/ui/SwingWindow.java b/src/main/java/fr/valentin/powder/desktop/ui/SwingWindow.java
+new file mode 100644
+index 0000000..c6d2bbf
+--- /dev/null
++++ b/src/main/java/fr/valentin/powder/desktop/ui/SwingWindow.java
+@@ -0,0 +1,172 @@
++package fr.valentin.powder.desktop.ui;
++
++import fr.valentin.powder.engine.PowderGame;
++import fr.valentin.powder.engine.world.CellType;
++
++import javax.swing.JFrame;
++import javax.swing.Timer;
++import java.awt.event.KeyAdapter;
++import java.awt.event.KeyEvent;
++import java.awt.event.MouseAdapter;
++import java.awt.event.MouseEvent;
++import java.awt.event.MouseWheelEvent;
++
++public final class SwingWindow {
++    private final PowderGame game;
++    private final int scale;
++
++    private JFrame frame;
++    private GamePanel panel;
++    private Timer timer;
++
++    private boolean paused = false;
++    private CellType selected = CellType.SAND;
++    private int brushRadius = 6;
++
++    public SwingWindow(PowderGame game, int scale) {
++        this.game = game;
++        this.scale = Math.max(1, scale);
++    }
++
++    public void show() {
++        frame = new JFrame(title());
++        panel = new GamePanel(game.width(), game.height(), scale);
++
++        frame.setContentPane(panel);
++        frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
++        frame.pack();
++        frame.setLocationRelativeTo(null);
++
++        installInput();
++
++        // Boucle simple : update + rendu à ~60 Hz (Timer Swing => sur le thread UI)
++        timer = new Timer(16, e -> tick());
++        timer.setCoalesce(true);
++        timer.start();
++
++        frame.setVisible(true);
++        panel.requestFocusInWindow();
++    }
++
++    private void tick() {
++        if (!paused) {
++            game.update();
++        }
++
++        game.render(panel.backPixels());
++        panel.swapBuffers();
++        panel.repaint();
++
++        // Mettre le titre à jour de temps en temps serait possible, mais on garde simple.
++    }
++
++    private String title() {
++        return "Powder Sandbox — Java (proto) | " +
++                "Matériau: " + selected.displayName +
++                " | Rayon: " + brushRadius +
++                (paused ? " | PAUSE" : "");
++    }
++
++    private void refreshTitle() {
++        if (frame != null) {
++            frame.setTitle(title());
++        }
++    }
++
++    private void installInput() {
++        // Souris : peindre (gauche = matériau, droite = gomme)
++        MouseAdapter mouse = new MouseAdapter() {
++            private void paint(MouseEvent e) {
++                int gx = e.getX() / scale;
++                int gy = e.getY() / scale;
++
++                if (gx < 0 || gy < 0 || gx >= game.width() || gy >= game.height()) {
++                    return;
++                }
++
++                if ((e.getModifiersEx() & MouseEvent.BUTTON3_DOWN_MASK) != 0) {
++                    game.paintCircle(gx, gy, brushRadius, CellType.EMPTY);
++                } else {
++                    game.paintCircle(gx, gy, brushRadius, selected);
++                }
++            }
++
++            @Override
++            public void mousePressed(MouseEvent e) {
++                paint(e);
++            }
++
++            @Override
++            public void mouseDragged(MouseEvent e) {
++                paint(e);
++            }
++
++            @Override
++            public void mouseWheelMoved(MouseWheelEvent e) {
++                int rot = e.getWheelRotation();
++                brushRadius = clamp(brushRadius + rot, 1, 64);
++                refreshTitle();
++            }
++        };
++        panel.addMouseListener(mouse);
++        panel.addMouseMotionListener(mouse);
++        panel.addMouseWheelListener(mouse);
++
++        // Clavier : sélection matériaux + commandes
++        panel.addKeyListener(new KeyAdapter() {
++            @Override
++            public void keyPressed(KeyEvent e) {
++                switch (e.getKeyCode()) {
++                    case KeyEvent.VK_1 -> selected = CellType.SAND;
++                    case KeyEvent.VK_2 -> selected = CellType.WATER;
++                    case KeyEvent.VK_3 -> selected = CellType.WALL;
++                    case KeyEvent.VK_4 -> selected = CellType.SMOKE;
++
++                    case KeyEvent.VK_SPACE -> paused = !paused;
++                    case KeyEvent.VK_C -> game.clear();
++
++                    case KeyEvent.VK_OPEN_BRACKET -> brushRadius = clamp(brushRadius - 1, 1, 64);
++                    case KeyEvent.VK_CLOSE_BRACKET -> brushRadius = clamp(brushRadius + 1, 1, 64);
++                    default -> { /* ignore */ }
++                }
++                refreshTitle();
++            }
++        });
++
++        refreshTitle();
++    }
++
++    private static int clamp(int v, int min, int max) {
++        return Math.max(min, Math.min(max, v));
++    }
++}
++
+diff --git a/src/main/java/fr/valentin/powder/engine/PowderGame.java b/src/main/java/fr/valentin/powder/engine/PowderGame.java
+new file mode 100644
+index 0000000..9cf7d35
+--- /dev/null
++++ b/src/main/java/fr/valentin/powder/engine/PowderGame.java
+@@ -0,0 +1,56 @@
++package fr.valentin.powder.engine;
++
++import fr.valentin.powder.engine.render.WorldRenderer;
++import fr.valentin.powder.engine.sim.Simulation;
++import fr.valentin.powder.engine.world.CellType;
++import fr.valentin.powder.engine.world.World;
++import fr.valentin.powder.engine.world.WorldConfig;
++
++public final class PowderGame {
++    private final World world;
++    private final Simulation simulation;
++    private final WorldRenderer renderer;
++
++    public PowderGame(WorldConfig config) {
++        this.world = new World(config.width(), config.height());
++        this.simulation = new Simulation(world);
++        this.renderer = new WorldRenderer(world);
++
++        // Bordures solides pour éviter de "sortir" et pour un cadre visuel.
++        world.fillBorder(CellType.WALL);
++    }
++
++    public int width() {
++        return world.width();
++    }
++
++    public int height() {
++        return world.height();
++    }
++
++    public void update() {
++        simulation.step();
++    }
++
++    public void render(int[] argbPixels) {
++        renderer.render(argbPixels);
++    }
++
++    public void paintCircle(int cx, int cy, int radius, CellType type) {
++        world.paintCircle(cx, cy, radius, type);
++    }
++
++    public void clear() {
++        world.clear(CellType.EMPTY);
++        world.fillBorder(CellType.WALL);
++    }
++}
++
+diff --git a/src/main/java/fr/valentin/powder/engine/render/WorldRenderer.java b/src/main/java/fr/valentin/powder/engine/render/WorldRenderer.java
+new file mode 100644
+index 0000000..781b5dd
+--- /dev/null
++++ b/src/main/java/fr/valentin/powder/engine/render/WorldRenderer.java
+@@ -0,0 +1,40 @@
++package fr.valentin.powder.engine.render;
++
++import fr.valentin.powder.engine.world.CellType;
++import fr.valentin.powder.engine.world.World;
++
++import java.util.Arrays;
++
++public final class WorldRenderer {
++    private final World world;
++    private final int[] colorById = new int[256];
++
++    public WorldRenderer(World world) {
++        this.world = world;
++        Arrays.fill(colorById, 0xFFFF00FF); // magenta = "id inconnu"
++        for (CellType t : CellType.values()) {
++            colorById[t.id & 0xFF] = t.argb;
++        }
++    }
++
++    public void render(int[] argbPixels) {
++        if (argbPixels.length != world.size()) {
++            throw new IllegalArgumentException("Buffer pixels invalide: " + argbPixels.length +
++                    " (attendu: " + world.size() + ")");
++        }
++
++        byte[] types = world.rawTypes();
++        for (int i = 0; i < types.length; i++) {
++            argbPixels[i] = colorById[types[i] & 0xFF];
++        }
++    }
++}
++
+diff --git a/src/main/java/fr/valentin/powder/engine/sim/MaterialRule.java b/src/main/java/fr/valentin/powder/engine/sim/MaterialRule.java
+new file mode 100644
+index 0000000..8fd3a7d
+--- /dev/null
++++ b/src/main/java/fr/valentin/powder/engine/sim/MaterialRule.java
+@@ -0,0 +1,10 @@
++package fr.valentin.powder.engine.sim;
++
++/**
++ * Une règle = le "comportement" d'un matériau sur 1 tick.
++ * Elle s'applique sur une cellule (index, x, y).
++ */
++public interface MaterialRule {
++    void update(Simulation sim, int index, int x, int y);
++}
++
+diff --git a/src/main/java/fr/valentin/powder/engine/sim/Simulation.java b/src/main/java/fr/valentin/powder/engine/sim/Simulation.java
+new file mode 100644
+index 0000000..a6a5eb0
+--- /dev/null
++++ b/src/main/java/fr/valentin/powder/engine/sim/Simulation.java
+@@ -0,0 +1,122 @@
++package fr.valentin.powder.engine.sim;
++
++import fr.valentin.powder.engine.sim.rules.SandRule;
++import fr.valentin.powder.engine.sim.rules.SmokeRule;
++import fr.valentin.powder.engine.sim.rules.WaterRule;
++import fr.valentin.powder.engine.util.Rng;
++import fr.valentin.powder.engine.world.CellType;
++import fr.valentin.powder.engine.world.World;
++
++public final class Simulation {
++    private final World world;
++    private final byte[] types;
++
++    private final MaterialRule[] rulesById = new MaterialRule[256];
++    private final int[] densityById = new int[256];
++
++    // anti "double update" (un même tick)
++    private final int[] updatedAtTick;
++    private int tick = 0;
++    private boolean leftToRight = true;
++
++    private final Rng rng = new Rng(0xC0FFEE42);
++
++    public Simulation(World world) {
++        this.world = world;
++        this.types = world.rawTypes();
++        this.updatedAtTick = new int[world.size()];
++
++        // tables id -> densité / règle
++        for (CellType t : CellType.values()) {
++            densityById[t.id & 0xFF] = t.density;
++        }
++
++        rulesById[CellType.SAND.id & 0xFF] = SandRule.INSTANCE;
++        rulesById[CellType.WATER.id & 0xFF] = WaterRule.INSTANCE;
++        rulesById[CellType.SMOKE.id & 0xFF] = SmokeRule.INSTANCE;
++    }
++
++    public int width() {
++        return world.width();
++    }
++
++    public int height() {
++        return world.height();
++    }
++
++    public int density(byte id) {
++        return densityById[id & 0xFF];
++    }
++
++    public boolean trySwapIfLessDense(int from, int to) {
++        byte moving = types[from];
++        byte target = types[to];
++
++        if (density(target) < density(moving)) {
++            types[to] = moving;
++            types[from] = target;
++            updatedAtTick[to] = tick; // empêche un 2e mouvement le même tick
++            return true;
++        }
++        return false;
++    }
++
++    public int randomDir() {
++        return rng.nextBoolean() ? 1 : -1;
++    }
++
++    public void step() {
++        tick++;
++        leftToRight = !leftToRight;
++
++        int w = world.width();
++        int h = world.height();
++
++        for (int y = h - 2; y >= 1; y--) { // on évite la bordure
++            if (leftToRight) {
++                for (int x = 1; x < w - 1; x++) {
++                    updateOne(x, y, w);
++                }
++            } else {
++                for (int x = w - 2; x >= 1; x--) {
++                    updateOne(x, y, w);
++                }
++            }
++        }
++    }
++
++    private void updateOne(int x, int y, int w) {
++        int i = x + y * w;
++        if (updatedAtTick[i] == tick) {
++            return;
++        }
++
++        byte id = types[i];
++        MaterialRule rule = rulesById[id & 0xFF];
++        if (rule != null) {
++            rule.update(this, i, x, y);
++        }
++        updatedAtTick[i] = tick;
++    }
++}
++
+diff --git a/src/main/java/fr/valentin/powder/engine/sim/rules/SandRule.java b/src/main/java/fr/valentin/powder/engine/sim/rules/SandRule.java
+new file mode 100644
+index 0000000..d9b7ec9
+--- /dev/null
++++ b/src/main/java/fr/valentin/powder/engine/sim/rules/SandRule.java
+@@ -0,0 +1,42 @@
++package fr.valentin.powder.engine.sim.rules;
++
++import fr.valentin.powder.engine.sim.MaterialRule;
++import fr.valentin.powder.engine.sim.Simulation;
++
++public final class SandRule implements MaterialRule {
++    public static final SandRule INSTANCE = new SandRule();
++    private SandRule() {}
++
++    @Override
++    public void update(Simulation sim, int i, int x, int y) {
++        int w = sim.width();
++
++        // indices voisins "gravité"
++        int below = i + w;
++
++        // tomber (et remplacer eau/fumée/air si densité plus faible)
++        if (sim.trySwapIfLessDense(i, below)) {
++            return;
++        }
++
++        // glisser en diagonale
++        int dir = sim.randomDir();
++        int diag1 = below + dir;
++        if (sim.trySwapIfLessDense(i, diag1)) {
++            return;
++        }
++
++        int diag2 = below - dir;
++        sim.trySwapIfLessDense(i, diag2);
++    }
++}
++
+diff --git a/src/main/java/fr/valentin/powder/engine/sim/rules/SmokeRule.java b/src/main/java/fr/valentin/powder/engine/sim/rules/SmokeRule.java
+new file mode 100644
+index 0000000..b58b6c5
+--- /dev/null
++++ b/src/main/java/fr/valentin/powder/engine/sim/rules/SmokeRule.java
+@@ -0,0 +1,43 @@
++package fr.valentin.powder.engine.sim.rules;
++
++import fr.valentin.powder.engine.sim.MaterialRule;
++import fr.valentin.powder.engine.sim.Simulation;
++
++public final class SmokeRule implements MaterialRule {
++    public static final SmokeRule INSTANCE = new SmokeRule();
++    private SmokeRule() {}
++
++    @Override
++    public void update(Simulation sim, int i, int x, int y) {
++        int w = sim.width();
++
++        // Monter (inverse de la gravité) si possible
++        int up = i - w;
++        if (sim.trySwapIfLessDense(i, up)) {
++            return;
++        }
++
++        // Diffusion / turbulence
++        int dir = sim.randomDir();
++        int upDiag1 = up + dir;
++        if (sim.trySwapIfLessDense(i, upDiag1)) {
++            return;
++        }
++
++        int side1 = i + dir;
++        if (sim.trySwapIfLessDense(i, side1)) {
++            return;
++        }
++
++        int upDiag2 = up - dir;
++        sim.trySwapIfLessDense(i, upDiag2);
++    }
++}
++
+diff --git a/src/main/java/fr/valentin/powder/engine/sim/rules/WaterRule.java b/src/main/java/fr/valentin/powder/engine/sim/rules/WaterRule.java
+new file mode 100644
+index 0000000..f7d132f
+--- /dev/null
++++ b/src/main/java/fr/valentin/powder/engine/sim/rules/WaterRule.java
+@@ -0,0 +1,46 @@
++package fr.valentin.powder.engine.sim.rules;
++
++import fr.valentin.powder.engine.sim.MaterialRule;
++import fr.valentin.powder.engine.sim.Simulation;
++
++public final class WaterRule implements MaterialRule {
++    public static final WaterRule INSTANCE = new WaterRule();
++    private WaterRule() {}
++
++    @Override
++    public void update(Simulation sim, int i, int x, int y) {
++        int w = sim.width();
++
++        int below = i + w;
++        if (sim.trySwapIfLessDense(i, below)) {
++            return;
++        }
++
++        // descente diagonale si ça se libère
++        int dir = sim.randomDir();
++        int diag1 = below + dir;
++        if (sim.trySwapIfLessDense(i, diag1)) {
++            return;
++        }
++        int diag2 = below - dir;
++        if (sim.trySwapIfLessDense(i, diag2)) {
++            return;
++        }
++
++        // sinon, écoulement latéral
++        int side1 = i + dir;
++        if (sim.trySwapIfLessDense(i, side1)) {
++            return;
++        }
++        int side2 = i - dir;
++        sim.trySwapIfLessDense(i, side2);
++    }
++}
++
+diff --git a/src/main/java/fr/valentin/powder/engine/util/Rng.java b/src/main/java/fr/valentin/powder/engine/util/Rng.java
+new file mode 100644
+index 0000000..4d0bf19
+--- /dev/null
++++ b/src/main/java/fr/valentin/powder/engine/util/Rng.java
+@@ -0,0 +1,30 @@
++package fr.valentin.powder.engine.util;
++
++/**
++ * RNG rapide et déterministe (xorshift32).
++ * Suffisant pour casser les artefacts de scan (gauche/droite).
++ */
++public final class Rng {
++    private int state;
++
++    public Rng(int seed) {
++        this.state = (seed != 0) ? seed : 0x12345678;
++    }
++
++    public int nextInt() {
++        int x = state;
++        x ^= (x << 13);
++        x ^= (x >>> 17);
++        x ^= (x << 5);
++        state = x;
++        return x;
++    }
++
++    public boolean nextBoolean() {
++        return (nextInt() & 1) == 0;
++    }
++}
++
+diff --git a/src/main/java/fr/valentin/powder/engine/world/CellType.java b/src/main/java/fr/valentin/powder/engine/world/CellType.java
+new file mode 100644
+index 0000000..a3f6041
+--- /dev/null
++++ b/src/main/java/fr/valentin/powder/engine/world/CellType.java
+@@ -0,0 +1,37 @@
++package fr.valentin.powder.engine.world;
++
++public enum CellType {
++    EMPTY((byte) 0, "Vide", 0, 0xFF000000),
++    WALL ((byte) 1, "Mur", 100, 0xFF4F4F4F),
++    SAND ((byte) 2, "Sable", 3, 0xFFC2B280),
++    WATER((byte) 3, "Eau", 2, 0xFF3A7BD5),
++    SMOKE((byte) 4, "Fumée", 1, 0xFF777777);
++
++    public final byte id;
++    public final String displayName;
++    public final int density;
++    public final int argb;
++
++    CellType(byte id, String displayName, int density, int argb) {
++        this.id = id;
++        this.displayName = displayName;
++        this.density = density;
++        this.argb = argb;
++    }
++}
++
+diff --git a/src/main/java/fr/valentin/powder/engine/world/World.java b/src/main/java/fr/valentin/powder/engine/world/World.java
+new file mode 100644
+index 0000000..e40c28f
+--- /dev/null
++++ b/src/main/java/fr/valentin/powder/engine/world/World.java
+@@ -0,0 +1,105 @@
++package fr.valentin.powder.engine.world;
++
++import java.util.Arrays;
++
++/**
++ * Grille "data-oriented" : une cellule = 1 octet d'ID matériau.
++ * On gardera la POO pour l'architecture (règles, outils, UI),
++ * mais pas pour "un objet par cellule".
++ */
++public final class World {
++    private final int width;
++    private final int height;
++    private final byte[] typeId;
++
++    public World(int width, int height) {
++        if (width < 8 || height < 8) {
++            throw new IllegalArgumentException("Monde trop petit: " + width + "x" + height);
++        }
++        this.width = width;
++        this.height = height;
++        this.typeId = new byte[width * height];
++        clear(CellType.EMPTY);
++    }
++
++    public int width() { return width; }
++    public int height() { return height; }
++    public int size() { return typeId.length; }
++
++    public byte[] rawTypes() {
++        return typeId;
++    }
++
++    public void clear(CellType t) {
++        Arrays.fill(typeId, t.id);
++    }
++
++    public void fillBorder(CellType t) {
++        // haut / bas
++        for (int x = 0; x < width; x++) {
++            typeId[x] = t.id;
++            typeId[x + (height - 1) * width] = t.id;
++        }
++        // gauche / droite
++        for (int y = 0; y < height; y++) {
++            typeId[0 + y * width] = t.id;
++            typeId[(width - 1) + y * width] = t.id;
++        }
++    }
++
++    public void set(int x, int y, CellType t) {
++        if (!inBounds(x, y)) return;
++        typeId[x + y * width] = t.id;
++    }
++
++    public boolean inBounds(int x, int y) {
++        return x >= 0 && y >= 0 && x < width && y < height;
++    }
++
++    public void paintCircle(int cx, int cy, int radius, CellType t) {
++        int r = Math.max(0, radius);
++        int r2 = r * r;
++
++        int minX = Math.max(1, cx - r);
++        int maxX = Math.min(width - 2, cx + r);
++        int minY = Math.max(1, cy - r);
++        int maxY = Math.min(height - 2, cy + r);
++
++        for (int y = minY; y <= maxY; y++) {
++            int dy = y - cy;
++            int dy2 = dy * dy;
++            int row = y * width;
++            for (int x = minX; x <= maxX; x++) {
++                int dx = x - cx;
++                if (dx * dx + dy2 <= r2) {
++                    typeId[row + x] = t.id;
++                }
++            }
++        }
++    }
++}
++
+diff --git a/src/main/java/fr/valentin/powder/engine/world/WorldConfig.java b/src/main/java/fr/valentin/powder/engine/world/WorldConfig.java
+new file mode 100644
+index 0000000..2a40ecf
+--- /dev/null
++++ b/src/main/java/fr/valentin/powder/engine/world/WorldConfig.java
+@@ -0,0 +1,11 @@
++package fr.valentin.powder.engine.world;
++
++public record WorldConfig(int width, int height) {
++    public static WorldConfig defaultConfig() {
++        // Résolution simulation (pas la taille fenêtre). Ajustable plus tard.
++        return new WorldConfig(320, 180);
++    }
++}
++
+diff --git a/src/test/java/fr/valentin/powder/engine/world/WorldTest.java b/src/test/java/fr/valentin/powder/engine/world/WorldTest.java
+new file mode 100644
+index 0000000..c4950c4
+--- /dev/null
++++ b/src/test/java/fr/valentin/powder/engine/world/WorldTest.java
+@@ -0,0 +1,24 @@
++package fr.valentin.powder.engine.world;
++
++import org.junit.jupiter.api.Test;
++
++import static org.junit.jupiter.api.Assertions.assertTrue;
++
++public final class WorldTest {
++    @Test
++    void paintCircle_shouldPaintSomething() {
++        World w = new World(32, 32);
++        w.fillBorder(CellType.WALL);
++
++        w.paintCircle(16, 16, 4, CellType.SAND);
++
++        int count = 0;
++        for (byte id : w.rawTypes()) {
++            if ((id & 0xFF) == (CellType.SAND.id & 0xFF)) count++;
++        }
++
++        assertTrue(count > 0);
++    }
++}
++
